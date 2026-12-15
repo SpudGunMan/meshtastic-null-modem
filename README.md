@@ -34,6 +34,10 @@ DOS emulator
 - Python 3
 - A DOS emulator or serial application
 
+## ESP32 and TTL voltage levels
+
+Most ESP32 boards use 3.3 V TTL (often described as 3 V TTL) for UART logic. Use a TTL converter or level shifter that supports 3.3 V on the ESP32 side, and never connect ESP32 UART pins directly to 5 V logic or a 5 V TTL converter unless the converter is specifically designed to tolerate 3.3 V devices.
+
 ## Quick start
 
 Install and load `tty0tty`:
