@@ -63,6 +63,19 @@ Start the bridge with an attached radio:
 python3 meshTTY2.py --transport serial --radio-port /dev/ttyUSB0
 ```
 
+Using `meshtasticd`'s native PTY in serial mode:
+
+```bash
+python3 meshTTY2.py --transport serial --radio-port "/tmp/meshserial"
+```
+
+Ensure the `meshtasticd` config YAML includes:
+
+```yaml
+display:
+  displaymode: TWOCOLOR
+```
+
 Use TCP mode instead:
 
 ```bash
