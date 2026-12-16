@@ -168,8 +168,16 @@ class AckPacedBridge:
             )
             self.set_cts(True)
         except (serial.SerialException, OSError) as exc:
+            hint = ""
+            if "/dev/tnt" in args.bridge_port:
+                hint = (
+                    "\nIf /dev/tnt* is missing, load tty0tty and grant access with:\n"
+                    "  sudo modprobe tty0tty\n"
+                    "  sudo chmod 666 /dev/tnt*\n"
+                    "Then verify: ls -l /dev/tnt*"
+                )
             raise RuntimeError(
-                f"cannot open bridge serial port {args.bridge_port}: {exc}"
+                f"cannot open bridge serial port {args.bridge_port}: {exc}{hint}"
             ) from exc
 
         try:
