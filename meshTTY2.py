@@ -129,7 +129,7 @@ CHANNEL_INDEX = 1                # Index of your 'serial' channel (check 'meshta
 
 BAUD_RATE = 9600
 CHUNK_SIZE = 200                 # Max bytes per LoRa packet (limit is 233)
-RX_CHUNK_SIZE = 8                # Never exceed half of a 16550's 16-byte FIFO
+RX_CHUNK_SIZE = 16               # Match the 16550's 16-byte receive FIFO
 ACK_TIMEOUT = 2.0                # Max seconds to wait for Node A ACK before advancing
 PACKET_INTERVAL = 0.2            # Minimum delay between packets in ACKless mode
 HIGH_WATER = 200                 # Pause DOS (drop RTS) above this backlog
@@ -283,7 +283,7 @@ class AckPacedBridge:
                     except serial.SerialException as exc:
                         print(f"\nDOS RX write failed: {exc}", file=sys.stderr)
 
-                readable, _, _ = select.select([self.ser.fd], [], [], 0.01)
+                readable, _, _ = select.select([self.ser.fd], [], [], 0.001)
 
                 # Read from DOS UART
                 if self.ser.fd in readable:
