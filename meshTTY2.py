@@ -147,6 +147,7 @@ class AckPacedBridge:
         self.ack_event.set()     # Ready to send initially
         self.in_flight = False
         self.in_flight_chunk = None
+        self.in_flight_id = None
         self.paused = False
         self.tx_count = 0
         self.rx_count = 0
@@ -163,8 +164,7 @@ class AckPacedBridge:
             dsrdtr=False,
             timeout=0,
         )
-        self.ser.dtr = True
-        self.ser.rts = True
+        self.set_cts(True)
 
         if args.transport == "serial":
             print(f"Connecting to Meshtastic radio on {args.radio_port}...")
@@ -197,36 +197,48 @@ class AckPacedBridge:
 
         # 2. Routing ACK returned from Node A -> release next packet
         elif port == "ROUTING_APP":
-            if self.in_flight:
+            req_id = decoded.get("requestId")
+            routing = decoded.get("routing", {})
+            err = routing.get("errorReason", "NONE") if isinstance(routing, dict) else "NONE"
+            no_error = err in ("NONE", 0, None)
+            id_matches = self.in_flight_id is None or req_id == self.in_flight_id
+            if self.in_flight and no_error and id_matches:
                 self.last_rtt = time.monotonic() - self.send_time
                 self.in_flight = False
                 self.in_flight_chunk = None
+                self.in_flight_id = None
                 with self.lock:
                     self.update_flow_control()
                 self.ack_event.set()
 
+    def set_cts(self, allow_dos_tx: bool):
+        # Re-assert DTR so tty0tty keeps DCD/DSR stable while RTS changes.
+        self.ser.dtr = True
+        self.ser.rts = allow_dos_tx
+        self.paused = not allow_dos_tx
+
     def update_flow_control(self):
         buf_len = len(self.tx_buffer)
         if buf_len >= self.args.high_water and not self.paused:
-            self.ser.rts = False
-            self.paused = True
+            self.set_cts(False)
         elif buf_len <= self.args.low_water and self.paused and not self.in_flight:
-            self.ser.rts = True
-            self.paused = False
+            self.set_cts(True)
 
     def print_status(self):
         cts_state = "PAUSED (CTS LOW)" if self.paused else "OPEN   (CTS HIGH)"
         if not self.args.use_ack:
             flight_str = "ACKLESS"
+        elif self.args.destination == "^all":
+            flight_str = "BROADCAST"
         elif self.in_flight:
             flight_str = "WAITING ACK"
         else:
             flight_str = f"RTT {self.last_rtt:.2f}s"
         sys.stdout.write(
-            f"\r[Buf: {len(self.tx_buffer):4d}/{self.args.max_tx_buffer}B | "
-            f"RXq: {len(self.rx_buffer):4d}B | {cts_state} | "
+            f"\r[TXbuf:{len(self.tx_buffer):4d}B | RXbuf:{len(self.rx_buffer):4d}B | "
+            f"{cts_state} | "
             f"TX: {self.tx_count} | RX: {self.rx_count} | "
-            f"drop: {self.dropped_rx_count} | {flight_str}]   "
+            f"drop: {self.dropped_rx_count} | InFlight:{flight_str}]   "
         )
         sys.stdout.flush()
 
@@ -241,26 +253,22 @@ class AckPacedBridge:
 
         try:
             while True:
-                readable, _, _ = select.select([self.ser.fd], [], [], 0.05)
-
-                # Drain incoming radio data into the DOS UART without silently
-                # truncating short writes.
+                # Flush radio RX immediately; otherwise a half-duplex DOS peer
+                # can wait for bytes that are sitting only in rx_buffer.
                 with self.lock:
                     rx_data = bytes(self.rx_buffer)
-                    self.rx_buffer.clear()
                 if rx_data:
                     try:
                         written = self.ser.write(rx_data)
-                        if written is not None and 0 < written < len(rx_data):
+                        if written:
                             with self.lock:
-                                self.rx_buffer[:0] = rx_data[written:]
-                        elif written == 0:
-                            with self.lock:
-                                self.rx_buffer[:0] = rx_data
+                                del self.rx_buffer[:written]
+                    except serial.SerialTimeoutException:
+                        pass
                     except serial.SerialException as exc:
-                        with self.lock:
-                            self.rx_buffer[:0] = rx_data
                         print(f"\nDOS RX write failed: {exc}", file=sys.stderr)
+
+                readable, _, _ = select.select([self.ser.fd], [], [], 0.01)
 
                 # Read from DOS UART
                 if self.ser.fd in readable:
@@ -278,10 +286,12 @@ class AckPacedBridge:
 
                 # Check if previous packet timed out waiting for ACK
                 now = time.monotonic()
+                effective_ack = self.args.use_ack and self.args.destination != "^all"
                 if self.in_flight and now - self.send_time > self.args.ack_timeout:
                     with self.lock:
                         self.in_flight = False
                         self.in_flight_chunk = None
+                        self.in_flight_id = None
                         self.update_flow_control()
                     self.next_send_attempt = now + self.args.packet_interval
                     self.ack_event.set()
@@ -289,7 +299,7 @@ class AckPacedBridge:
                 # ACK mode waits for a reply; ACKless mode sends at a controlled interval.
                 ready = (
                     self.ack_event.is_set()
-                    if self.args.use_ack
+                    if effective_ack
                     else now >= self.next_send_time
                 )
                 if ready and now >= self.next_send_attempt:
@@ -302,33 +312,42 @@ class AckPacedBridge:
 
                     if chunk:
                         self.send_time = time.monotonic()
-                        if self.args.use_ack:
+                        if effective_ack:
                             with self.lock:
                                 self.in_flight = True
                                 self.in_flight_chunk = chunk
+                                self.in_flight_id = None
                                 self.ack_event.clear()
 
                         try:
-                            self.iface.sendData(
+                            sent_pkt = self.iface.sendData(
                                 chunk,
                                 destinationId=self.args.destination,
                                 portNum=portnums_pb2.PortNum.SERIAL_APP,
                                 channelIndex=self.args.channel,
-                                wantAck=self.args.use_ack,
+                                wantAck=effective_ack,
                             )
+                            if effective_ack:
+                                if isinstance(sent_pkt, dict):
+                                    sent_id = sent_pkt.get("id")
+                                else:
+                                    sent_id = getattr(sent_pkt, "id", None)
+                                with self.lock:
+                                    self.in_flight_id = sent_id
                             with self.lock:
                                 if len(self.tx_buffer) >= len(chunk):
                                     del self.tx_buffer[:len(chunk)]
                                 self.update_flow_control()
                             self.tx_count += 1
-                            if not self.args.use_ack:
+                            if not effective_ack:
                                 self.next_send_time = time.monotonic() + self.args.packet_interval
                         except Exception as exc:
                             print(f"\nSend failed: {exc}", file=sys.stderr)
                             with self.lock:
-                                if self.args.use_ack:
+                                if effective_ack:
                                     self.in_flight = False
                                     self.in_flight_chunk = None
+                                    self.in_flight_id = None
                                     self.ack_event.set()
                                     self.update_flow_control()
                                 else:
