@@ -87,7 +87,7 @@ Point the emulator at the other end of the null-modem pair: /dev/tnt1.
 DOSBox / DOSBox-X (dosbox.conf):
 
   [serial]
-  serial1=directserial realport:tnt1 rxdelay:5
+  serial1=directserial realport:tnt1
 
 QEMU:
 
