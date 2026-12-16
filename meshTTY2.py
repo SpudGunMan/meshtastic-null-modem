@@ -157,23 +157,35 @@ class AckPacedBridge:
         self.next_send_attempt = 0.0
         self.dropped_rx_count = 0
 
-        self.ser = serial.Serial(
-            args.bridge_port,
-            baudrate=args.baud_rate,
-            rtscts=False,
-            dsrdtr=False,
-            timeout=0,
-        )
-        self.set_cts(True)
+        try:
+            self.ser = serial.Serial(
+                args.bridge_port,
+                baudrate=args.baud_rate,
+                rtscts=False,
+                dsrdtr=False,
+                timeout=0,
+            )
+            self.set_cts(True)
+        except (serial.SerialException, OSError) as exc:
+            raise RuntimeError(
+                f"cannot open bridge serial port {args.bridge_port}: {exc}"
+            ) from exc
 
-        if args.transport == "serial":
-            print(f"Connecting to Meshtastic radio on {args.radio_port}...")
-            self.iface = serial_interface.SerialInterface(devPath=args.radio_port)
-            self.connection_description = args.radio_port
-        else:
-            print(f"Connecting to meshtasticd at {args.host}...")
-            self.iface = tcp_interface.TCPInterface(hostname=args.host)
-            self.connection_description = f"meshtasticd at {args.host}"
+        try:
+            if args.transport == "serial":
+                print(f"Connecting to Meshtastic radio on {args.radio_port}...")
+                self.iface = serial_interface.SerialInterface(devPath=args.radio_port)
+                self.connection_description = args.radio_port
+            else:
+                print(f"Connecting to meshtasticd at {args.host}...")
+                self.iface = tcp_interface.TCPInterface(hostname=args.host)
+                self.connection_description = f"meshtasticd at {args.host}"
+        except Exception as exc:
+            self.ser.close()
+            target = args.radio_port if args.transport == "serial" else f"{args.host}"
+            raise RuntimeError(
+                f"cannot connect Meshtastic {args.transport} interface {target}: {exc}"
+            ) from exc
 
         pub.subscribe(self.on_receive, "meshtastic.receive")
 
@@ -456,6 +468,10 @@ def parse_args():
         default=LOW_WATER,
         help="resume DOS RTS at this transmit backlog (default: %(default)s)",
     )
+    if len(sys.argv) == 1:
+        parser.print_help()
+        raise SystemExit(0)
+
     args = parser.parse_args()
 
     if not 1 <= args.chunk_size <= MAX_LORA_PAYLOAD:
@@ -482,6 +498,13 @@ def parse_args():
 
 
 if __name__ == "__main__":
-    arguments = parse_args()
-    bridge = AckPacedBridge(arguments)
-    bridge.run()
+    try:
+        arguments = parse_args()
+        bridge = AckPacedBridge(arguments)
+        bridge.run()
+    except RuntimeError as exc:
+        print(f"\nStartup failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    except (serial.SerialException, OSError) as exc:
+        print(f"\nSerial error: {exc}", file=sys.stderr)
+        raise SystemExit(1)
