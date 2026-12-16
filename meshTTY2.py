@@ -273,6 +273,7 @@ class AckPacedBridge:
         )
         print("Point DOS emulator to /dev/tnt1. Press Ctrl+C to stop.\n")
 
+        last_status = time.monotonic()
         try:
             while True:
                 # Flush radio RX immediately; otherwise a half-duplex DOS peer
@@ -285,13 +286,12 @@ class AckPacedBridge:
                         if written:
                             with self.lock:
                                 del self.rx_buffer[:written]
-                            time.sleep(written * (10.0 / self.args.baud_rate))
                     except serial.SerialTimeoutException:
                         pass
                     except serial.SerialException as exc:
                         print(f"\nDOS RX write failed: {exc}", file=sys.stderr)
 
-                readable, _, _ = select.select([self.ser.fd], [], [], 0.001)
+                readable, _, _ = select.select([self.ser.fd], [], [], 0.01)
 
                 # Read from DOS UART
                 if self.ser.fd in readable:
@@ -378,7 +378,9 @@ class AckPacedBridge:
                                         1.0, self.args.packet_interval
                                     )
 
-                self.print_status()
+                if now - last_status >= 0.2:
+                    self.print_status()
+                    last_status = now
 
         except KeyboardInterrupt:
             print("\nShutting down bridge...")
