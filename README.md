@@ -119,7 +119,7 @@ DOSBox/DOSBox-X uses a direct serial port such as:
 
 ```ini
 [serial]
-serial1=directserial realport:tnt1 rxdelay:5
+serial1=directserial realport:tnt1
 ```
 
 For QEMU:
