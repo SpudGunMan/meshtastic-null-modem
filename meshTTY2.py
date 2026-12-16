@@ -87,7 +87,7 @@ Point the emulator at the other end of the null-modem pair: /dev/tnt1.
 DOSBox / DOSBox-X (dosbox.conf):
 
   [serial]
-  serial1=directserial realport:tnt1
+  serial1=directserial realport:tnt1 rxdelay:5
 
 QEMU:
 
@@ -127,8 +127,9 @@ MESHTASTIC_HOST = "127.0.0.1"    # Local meshtasticd TCP API when using TCP
 DEST_NODE = "^all"               # Or set to Node A's specific ID, e.g., "!a1b2c3d4"
 CHANNEL_INDEX = 1                # Index of your 'serial' channel (check 'meshtastic --info')
 
-BAUD_RATE = 2400
+BAUD_RATE = 9600
 CHUNK_SIZE = 200                 # Max bytes per LoRa packet (limit is 233)
+RX_CHUNK_SIZE = 8                # Never exceed half of a 16550's 16-byte FIFO
 ACK_TIMEOUT = 2.0                # Max seconds to wait for Node A ACK before advancing
 PACKET_INTERVAL = 0.2            # Minimum delay between packets in ACKless mode
 HIGH_WATER = 200                 # Pause DOS (drop RTS) above this backlog
@@ -268,13 +269,14 @@ class AckPacedBridge:
                 # Flush radio RX immediately; otherwise a half-duplex DOS peer
                 # can wait for bytes that are sitting only in rx_buffer.
                 with self.lock:
-                    rx_data = bytes(self.rx_buffer)
-                if rx_data:
+                    rx_chunk = bytes(self.rx_buffer[:RX_CHUNK_SIZE])
+                if rx_chunk:
                     try:
-                        written = self.ser.write(rx_data)
+                        written = self.ser.write(rx_chunk)
                         if written:
                             with self.lock:
                                 del self.rx_buffer[:written]
+                            time.sleep(written * (10.0 / self.args.baud_rate))
                     except serial.SerialTimeoutException:
                         pass
                     except serial.SerialException as exc:
