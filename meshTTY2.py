@@ -248,7 +248,8 @@ class AckPacedBridge:
         else:
             flight_str = f"RTT {self.last_rtt:.2f}s"
         sys.stdout.write(
-            f"\r[TXbuf:{len(self.tx_buffer):4d}B | RXbuf:{len(self.rx_buffer):4d}B | "
+            f"\r[BAUD:{self.args.baud_rate} | "
+            f"TXbuf:{len(self.tx_buffer):4d}B | RXbuf:{len(self.rx_buffer):4d}B | "
             f"{cts_state} | "
             f"TX: {self.tx_count} | RX: {self.rx_count} | "
             f"drop: {self.dropped_rx_count} | InFlight:{flight_str}]   "
